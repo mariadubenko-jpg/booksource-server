@@ -8,9 +8,13 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
+// Убираем ?sslmode=... из строки подключения, чтобы избежать конфликта с pg
+const rawConnectionString = process.env.DATABASE_URL || '';
+const connectionString = rawConnectionString.replace(/\?sslmode=.*$/i, '');
+
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
+  connectionString,
+  ssl: connectionString ? { rejectUnauthorized: false } : false,
 });
 
 async function initDb() {
@@ -22,16 +26,27 @@ async function initDb() {
   `);
 }
 
+// Проверка, что сервер работает
+app.get('/', (req, res) => {
+  res.send('BOOKSOURCE Server is running');
+});
+
+// Получить все книги
 app.get('/api/books', async (req, res) => {
   try {
     const result = await pool.query('SELECT data FROM books_store WHERE id = 1');
-    res.json(result.rows.length > 0 ? result.rows[0].data : []);
+    if (result.rows.length > 0) {
+      res.json(result.rows[0].data);
+    } else {
+      res.json([]);
+    }
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Database error' });
+    console.error('GET /api/books error:', err);
+    res.status(500).json({ error: 'Database error', details: err.message });
   }
 });
 
+// Сохранить все книги
 app.post('/api/books', async (req, res) => {
   try {
     const books = req.body;
@@ -45,20 +60,14 @@ app.post('/api/books', async (req, res) => {
     );
     res.json({ ok: true });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Database error' });
+    console.error('POST /api/books error:', err);
+    res.status(500).json({ error: 'Database error', details: err.message });
   }
 });
 
-app.get('/', (req, res) => {
-  res.send('BOOKSOURCE Server is running');
-});
-
-initDb()
-  .then(() => {
-    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-  })
-  .catch((err) => {
-    console.error('DB init failed:', err);
-    app.listen(PORT, () => console.log(`Server running without DB init on ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+  initDb().catch((err) => {
+    console.error('DB init failed:', err.message);
   });
+});
